@@ -249,6 +249,9 @@ String(value ?? "").replace(/[&<>"']/g, char => ({
 "'":"&#39;"
 }[char]));
 
+const orderFee = order =>
+Number(order?.deliveryFee ?? order?.deliveryPayout ?? order?.payout ?? 0);
+
 function showMessage(text,error=false) {
 const message = $("message");
 message.textContent = text;
@@ -441,7 +444,8 @@ await signOut(auth);
 showMessage(firebaseError(error),true);
 }
 };
-  /* AUTH STATE */
+
+/* AUTH STATE */
 
 onAuthStateChanged(auth,async user => {
 
@@ -509,7 +513,7 @@ showPage("rejectedPage");
 return;
 }
 
-if (partner.status !== "Approved") {
+if (!["Approved","Active","approved","active"].includes(partner.status)) {
 await signOut(auth);
 return showMessage("Your account is not approved yet.",true);
 }
@@ -552,7 +556,7 @@ $("pendingCount").textContent =
 partners.filter(p => p.status === "Pending Approval").length;
 
 $("approvedCount").textContent =
-partners.filter(p => p.status === "Approved").length;
+partners.filter(p => ["Approved","Active","approved","active"].includes(p.status)).length;
 
 $("rejectedCount").textContent =
 partners.filter(p => p.status === "Rejected").length;
@@ -602,6 +606,7 @@ $("adminOrders").innerHTML = orders.length
 <p>Address: ${esc(o.address || o.deliveryAddress || "-")}</p>
 <p>Delivery Partner: ${esc(o.deliveryPartnerName || "Not assigned")}</p>
 <p>Order Amount: ${money(o.total || 0)}</p>
+<p>Delivery Fee: ${money(orderFee(o))}</p>
 </div>
 `).join("")
 : "<p>No orders found.</p>";
@@ -659,7 +664,8 @@ showMessage("Application rejected.");
 showMessage(firebaseError(error),true);
 }
 };
-  /* ONLINE / OFFLINE */
+
+/* ONLINE / OFFLINE */
 
 window.toggleOnline = async function() {
 
@@ -697,50 +703,30 @@ showMessage(firebaseError(error),true);
 
 /* LOAD ORDERS */
 
-
 async function loadOrders() {
 
   if (!currentUser) {
     throw new Error("Delivery Partner login nahi hai.");
   }
 
-  let availableSnapshot;
-  let myOrdersSnapshot;
+  const availableQuery = query(
+    collection(db, "orders"),
+    where("deliveryStatus", "in", [
+      "Available",
+      "Ready for Pickup",
+      "Handed Over"
+    ])
+  );
 
-  // Test 1: Available Orders
-  try {
-    const availableQuery = query(
-      collection(db, "orders"),
-      where("deliveryStatus", "in", [
-        "Available",
-        "Ready for Pickup"
-      ])
-    );
+  const myOrdersQuery = query(
+    collection(db, "orders"),
+    where("deliveryPartnerUid", "==", currentUser.uid)
+  );
 
-    availableSnapshot = await getDocs(availableQuery);
-
-    console.log("AVAILABLE ORDERS: SUCCESS");
-
-  } catch (error) {
-    console.error("AVAILABLE ORDERS ERROR:", error);
-    throw error;
-  }
-
-  // Test 2: My Assigned Orders
-  try {
-    const myOrdersQuery = query(
-      collection(db, "orders"),
-      where("deliveryPartnerUid", "==", currentUser.uid)
-    );
-
-    myOrdersSnapshot = await getDocs(myOrdersQuery);
-
-    console.log("MY ORDERS: SUCCESS");
-
-  } catch (error) {
-    console.error("MY ORDERS ERROR:", error);
-    throw error;
-  }
+  const [availableSnapshot, myOrdersSnapshot] = await Promise.all([
+    getDocs(availableQuery),
+    getDocs(myOrdersQuery)
+  ]);
 
   const availableOrders = availableSnapshot.docs.map(item => ({
     id: item.id,
@@ -754,11 +740,9 @@ async function loadOrders() {
 
   return {
     availableOrders: availableOrders.filter(order =>
+      order.mode !== "pickup" &&
       !order.deliveryPartnerUid &&
-      (
-        order.deliveryStatus === "Available" ||
-        order.deliveryStatus === "Ready for Pickup"
-      )
+      ["Available", "Ready for Pickup", "Handed Over"].includes(order.deliveryStatus)
     ),
     myOrders
   };
@@ -766,10 +750,11 @@ async function loadOrders() {
 
 function orderCard(order,type) {
 
-const status = order.deliveryStatus || order.status || "New";
+const deliveryStatus = order.deliveryStatus || order.status || "New";
+const orderStatus = order.status || deliveryStatus;
 const customer = order.customerName || order.customer || "Customer";
 const address = order.address || order.deliveryAddress || "Address not provided";
-const payout = Number(order.deliveryPayout ?? order.payout ?? 0);
+const fee = orderFee(order);
 
 const items = Array.isArray(order.items)
 ? order.items.map(item =>
@@ -781,7 +766,7 @@ return `
 <div class="order">
 <div class="row">
 <h3>Order #${esc(order.id)}</h3>
-<span class="status">${esc(status)}</span>
+<span class="status">${esc(deliveryStatus)} (${esc(orderStatus)})</span>
 </div>
 
 <p><b>Customer:</b> ${esc(customer)}</p>
@@ -790,7 +775,7 @@ return `
 ${items ? `<p><b>Items:</b> ${esc(items)}</p>` : ""}
 
 <p><b>Order Amount:</b> ${money(order.total || 0)}</p>
-<p><b>Delivery Earnings:</b> ${money(payout)}</p>
+<p><b>Delivery Earnings (Fee):</b> ${money(fee)}</p>
 
 ${order.customerPhone
 ? `<p><b>Customer Mobile:</b> ${esc(order.customerPhone)}</p>`
@@ -800,11 +785,11 @@ ${type === "available"
 ? `<br><button class="primary" onclick="acceptOrder('${order.id}')">Accept Order</button>`
 : ""}
 
-${type === "active" && status === "Accepted"
+${type === "active" && ["Accepted","Handed Over"].includes(deliveryStatus)
 ? `<br><button class="primary" onclick="pickupOrder('${order.id}')">Mark Picked Up</button>`
 : ""}
 
-${type === "active" && status === "Picked Up"
+${type === "active" && deliveryStatus === "Picked Up"
 ? `<br><button class="primary" onclick="deliverOrder('${order.id}')">Mark Delivered</button>`
 : ""}
 
@@ -842,13 +827,11 @@ const available = result.availableOrders;
 const mine = result.myOrders;
 
 const active = mine.filter(order =>
-["Accepted","Picked Up"].includes(
-order.deliveryStatus || order.status
-)
+["Accepted","Handed Over","Picked Up"].includes(order.deliveryStatus)
 );
 
 const completed = mine.filter(order =>
-(order.deliveryStatus || order.status) === "Delivered"
+order.deliveryStatus === "Delivered" || order.status === "Delivered"
 );
 
 const today = new Date().toDateString();
@@ -861,13 +844,9 @@ const date = order.deliveredAt?.toDate
 
 return !isNaN(date) && date.toDateString() === today;
 })
-.reduce((sum,order) =>
-sum + Number(order.deliveryPayout ?? order.payout ?? 0),0
-);
+.reduce((sum,order) => sum + orderFee(order), 0);
 
-const totalMoney = completed.reduce((sum,order) =>
-sum + Number(order.deliveryPayout ?? order.payout ?? 0),0
-);
+const totalMoney = completed.reduce((sum,order) => sum + orderFee(order), 0);
 
 $("welcomeName").textContent = "Welcome, " + (partner.name || "Partner");
 
@@ -911,7 +890,7 @@ $("earningsHistory").innerHTML = completed.length
 ? completed.map(order => `
 <div class="order">
 <b>Order #${esc(order.id)}</b>
-<p>Delivery Earnings: ${money(order.deliveryPayout ?? order.payout ?? 0)}</p>
+<p>Delivery Earnings: ${money(orderFee(order))}</p>
 <p>Date: ${esc(dateText(order.deliveredAt || order.updatedAt))}</p>
 <span class="status">Delivered</span>
 </div>
@@ -943,7 +922,7 @@ const order = snapshot.data();
 
 if (
 order.deliveryPartnerUid ||
-!["Available","Ready for Pickup"].includes(order.deliveryStatus)
+!["Available","Ready for Pickup","Handed Over"].includes(order.deliveryStatus)
 ) {
 throw new Error("This order has already been assigned or is no longer available.");
 }
@@ -989,7 +968,7 @@ if (order.deliveryPartnerUid !== currentUser.uid) {
 throw new Error("This order is not assigned to you.");
 }
 
-if (order.deliveryStatus !== "Accepted") {
+if (!["Accepted","Handed Over"].includes(order.deliveryStatus)) {
 throw new Error("Order is not ready for pickup.");
 }
 
@@ -1041,6 +1020,7 @@ throw new Error("Pick up the order before completing delivery.");
 }
 
 transaction.update(orderRef,{
+status:"Delivered",
 deliveryStatus:"Delivered",
 deliveredAt:serverTimestamp(),
 updatedAt:serverTimestamp()
