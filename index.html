@@ -697,47 +697,72 @@ showMessage(firebaseError(error),true);
 
 /* LOAD ORDERS */
 
+
 async function loadOrders() {
 
-const availableQuery = query(
-collection(db,"orders"),
-where("deliveryStatus","in",["Available","Ready for Pickup"])
-);
+  if (!currentUser) {
+    throw new Error("Delivery Partner login nahi hai.");
+  }
 
-const myOrdersQuery = query(
-collection(db,"orders"),
-where("deliveryPartnerUid","==",currentUser.uid)
-);
+  let availableSnapshot;
+  let myOrdersSnapshot;
 
-const [availableSnapshot,myOrdersSnapshot] = await Promise.all([
-getDocs(availableQuery),
-getDocs(myOrdersQuery)
-]);
+  // Test 1: Available Orders
+  try {
+    const availableQuery = query(
+      collection(db, "orders"),
+      where("deliveryStatus", "in", [
+        "Available",
+        "Ready for Pickup"
+      ])
+    );
 
-const availableOrders = availableSnapshot.docs.map(item => ({
-id:item.id,
-...item.data()
-}));
+    availableSnapshot = await getDocs(availableQuery);
 
-const myOrders = myOrdersSnapshot.docs.map(item => ({
-id:item.id,
-...item.data()
-}));
+    console.log("AVAILABLE ORDERS: SUCCESS");
 
-return {
+  } catch (error) {
+    console.error("AVAILABLE ORDERS ERROR:", error);
+    throw error;
+  }
 
-availableOrders:availableOrders.filter(order =>
-!order.deliveryPartnerUid &&
-(order.deliveryStatus === "Available" ||
-order.deliveryStatus === "Ready for Pickup")
-),
+  // Test 2: My Assigned Orders
+  try {
+    const myOrdersQuery = query(
+      collection(db, "orders"),
+      where("deliveryPartnerUid", "==", currentUser.uid)
+    );
 
-myOrders
+    myOrdersSnapshot = await getDocs(myOrdersQuery);
 
-};
+    console.log("MY ORDERS: SUCCESS");
+
+  } catch (error) {
+    console.error("MY ORDERS ERROR:", error);
+    throw error;
+  }
+
+  const availableOrders = availableSnapshot.docs.map(item => ({
+    id: item.id,
+    ...item.data()
+  }));
+
+  const myOrders = myOrdersSnapshot.docs.map(item => ({
+    id: item.id,
+    ...item.data()
+  }));
+
+  return {
+    availableOrders: availableOrders.filter(order =>
+      !order.deliveryPartnerUid &&
+      (
+        order.deliveryStatus === "Available" ||
+        order.deliveryStatus === "Ready for Pickup"
+      )
+    ),
+    myOrders
+  };
 }
-
-/* ORDER CARD */
 
 function orderCard(order,type) {
 
