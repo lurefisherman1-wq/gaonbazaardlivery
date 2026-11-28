@@ -535,6 +535,9 @@ function orderCard(order, type) {
     ? order.items.map(item => `${item.name || item.productName || "Item"} × ${item.qty || item.quantity || 1}`).join(", ")
     : "";
 
+  const canPickup = type === "active" && ["Accepted", "Handed Over"].includes(deliveryStatus) && orderStatus !== "Delivered";
+  const canDeliver = type === "active" && deliveryStatus === "Picked Up" && orderStatus !== "Delivered";
+
   return `
     <div class="order">
       <div class="row"><h3>Order #${esc(order.id)}</h3><span class="status">${esc(deliveryStatus)} (${esc(orderStatus)})</span></div>
@@ -545,8 +548,8 @@ function orderCard(order, type) {
       <p><b>Delivery Earnings (Fee):</b> ${money(fee)}</p>
       ${order.customerPhone ? `<p><b>Customer Mobile:</b> ${esc(order.customerPhone)}</p>` : ""}
       ${type === "available" ? `<br><button class="primary" onclick="acceptOrder('${order.id}')">Accept Order</button>` : ""}
-      ${type === "active" && ["Accepted", "Handed Over"].includes(deliveryStatus) ? `<br><button class="primary" onclick="pickupOrder('${order.id}')">Mark Picked Up</button>` : ""}
-      ${type === "active" && deliveryStatus === "Picked Up" ? `<br><button class="primary" onclick="deliverOrder('${order.id}')">Mark Delivered</button>` : ""}
+      ${canPickup ? `<br><button class="primary" onclick="pickupOrder('${order.id}')">Order Picked Up</button>` : ""}
+      ${canDeliver ? `<br><button class="primary" onclick="deliverOrder('${order.id}')">Order Delivered</button>` : ""}
       <p class="muted" style="margin-top:10px">Created: ${esc(dateText(order.createdAt))}</p>
     </div>
   `;
@@ -565,7 +568,10 @@ async function renderDashboard() {
   const available = result.availableOrders;
   const mine = result.myOrders;
 
-  const active = mine.filter(order => ["Accepted", "Handed Over", "Picked Up"].includes(order.deliveryStatus));
+  const active = mine.filter(order =>
+    ["Accepted", "Handed Over", "Picked Up"].includes(order.deliveryStatus) &&
+    order.status !== "Delivered"
+  );
   const completed = mine.filter(order => order.deliveryStatus === "Delivered" || order.status === "Delivered");
 
   const todayStr = new Date().toDateString();
@@ -655,7 +661,7 @@ window.pickupOrder = async function (id) {
       });
     });
     await renderDashboard();
-    showMessage("Order marked as picked up.");
+    showMessage("Order marked as Picked Up.");
   } catch (error) {
     console.error(error);
     showMessage(error.message || firebaseError(error), true);
@@ -672,7 +678,7 @@ window.deliverOrder = async function (id) {
       if (!snapshot.exists()) throw new Error("Order not found.");
       const order = snapshot.data();
       if (order.deliveryPartnerUid !== currentUser.uid) throw new Error("This order is not assigned to you.");
-      if (order.deliveryStatus !== "Picked Up") throw new Error("Pick up the order before completing delivery.");
+      if (order.deliveryStatus !== "Picked Up") throw new Error("Mark Order Picked Up first before marking Delivered.");
       transaction.update(orderRef, {
         status: "Delivered",
         deliveryStatus: "Delivered",
@@ -681,7 +687,7 @@ window.deliverOrder = async function (id) {
       });
     });
     await renderDashboard();
-    showMessage("Delivery marked completed.");
+    showMessage("Order marked as Delivered.");
   } catch (error) {
     console.error(error);
     showMessage(error.message || firebaseError(error), true);
