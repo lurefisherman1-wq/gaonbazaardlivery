@@ -112,7 +112,7 @@ hr{margin:20px 0;border:0;border-top:1px solid #eee}
 <div class="row">
 <div>
 <h2 id="welcomeName">Delivery Dashboard</h2>
-<p class="muted">Manage your deliveries and earnings.</p>
+<p class="muted">Manage your deliveries and earnings. (Live)</p>
 </div>
 <div>
 <span id="onlineText">Offline</span>
@@ -182,7 +182,7 @@ hr{margin:20px 0;border:0;border-top:1px solid #eee}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, orderBy, serverTimestamp, runTransaction } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, onSnapshot, query, where, orderBy, serverTimestamp, runTransaction } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuSO-U8o1QYUSR2Ay-mBb7orjgLj4H448",
@@ -201,7 +201,10 @@ let currentUser = null;
 let registrationInProgress = false;
 let partner = null;
 let isOnline = false;
-let refreshTimer = null;
+let unsubAvailOrders = null;
+let unsubMyOrders = null;
+let latestAvailOrders = [];
+let latestMyOrders = [];
 
 const $ = id => document.getElementById(id);
 const money = value => "₹" + Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -211,6 +214,11 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 
 const orderFee = order => Number(order?.deliveryFee ?? order?.deliveryPayout ?? order?.payout ?? 0);
 const isUnassigned = order => !order?.deliveryPartnerUid || String(order.deliveryPartnerUid).trim() === "";
+
+function stopDeliveryListeners() {
+  if (unsubAvailOrders) { unsubAvailOrders(); unsubAvailOrders = null; }
+  if (unsubMyOrders) { unsubMyOrders(); unsubMyOrders = null; }
+}
 
 function showMessage(text, error = false) {
   const message = $("message");
@@ -355,6 +363,7 @@ window.forgotPassword = async function () {
 
 window.logout = async function () {
   try {
+    stopDeliveryListeners();
     if (partner && currentUser) {
       await updateDoc(doc(db, "deliveryPartners", currentUser.uid), { online: false, updatedAt: serverTimestamp() }).catch(() => {});
       await updateDoc(doc(db, "users", currentUser.uid), { online: false, updatedAt: serverTimestamp() }).catch(() => {});
@@ -371,7 +380,7 @@ onAuthStateChanged(auth, async user => {
   $("logoutBtn").classList.toggle("hidden", !user);
 
   if (!user) {
-    clearInterval(refreshTimer);
+    stopDeliveryListeners();
     partner = null;
     isOnline = false;
     showPage("loginPage");
@@ -387,6 +396,7 @@ onAuthStateChanged(auth, async user => {
 
     const userData = userSnapshot.data();
     if (userData.role === "admin") {
+      stopDeliveryListeners();
       showPage("adminPage");
       await renderAdmin();
       return;
@@ -405,8 +415,14 @@ onAuthStateChanged(auth, async user => {
 
     partner = { uid: user.uid, ...partnerSnapshot.data() };
 
-    if (partner.status === "Pending Approval") return showPage("pendingPage");
-    if (partner.status === "Rejected") return showPage("rejectedPage");
+    if (partner.status === "Pending Approval") {
+      stopDeliveryListeners();
+      return showPage("pendingPage");
+    }
+    if (partner.status === "Rejected") {
+      stopDeliveryListeners();
+      return showPage("rejectedPage");
+    }
     if (!["Approved", "Active", "approved", "active"].includes(partner.status)) {
       await signOut(auth);
       return showMessage("Your account is not approved yet.", true);
@@ -414,12 +430,7 @@ onAuthStateChanged(auth, async user => {
 
     isOnline = !!partner.online;
     showPage("dashboardPage");
-    await renderDashboard();
-
-    clearInterval(refreshTimer);
-    refreshTimer = setInterval(() => {
-      renderDashboard().catch(error => console.error(error));
-    }, 20000);
+    startDeliveryLiveDashboard();
   } catch (error) {
     console.error(error);
     showMessage(firebaseError(error), true);
@@ -496,33 +507,12 @@ window.toggleOnline = async function () {
     await updateDoc(doc(db, "users", currentUser.uid), { online: nextStatus, updatedAt: serverTimestamp() });
     isOnline = nextStatus;
     partner.online = nextStatus;
-    await renderDashboard();
+    paintDashboard();
     showMessage(nextStatus ? "You are now Online. You can receive delivery orders." : "You are now Offline.");
   } catch (error) {
     showMessage(firebaseError(error), true);
   }
 };
-
-async function loadOrders() {
-  if (!currentUser) throw new Error("Delivery Partner login nahi hai.");
-
-  const availableQuery = query(collection(db, "orders"), where("deliveryStatus", "in", ["Available", "Ready for Pickup", "Handed Over"]));
-  const myOrdersQuery = query(collection(db, "orders"), where("deliveryPartnerUid", "==", currentUser.uid));
-
-  const [availableSnapshot, myOrdersSnapshot] = await Promise.all([getDocs(availableQuery), getDocs(myOrdersQuery)]);
-
-  const availableOrders = availableSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-  const myOrders = myOrdersSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-
-  return {
-    availableOrders: availableOrders.filter(order =>
-      order.mode !== "pickup" &&
-      isUnassigned(order) &&
-      ["Available", "Ready for Pickup", "Handed Over"].includes(order.deliveryStatus)
-    ),
-    myOrders
-  };
-}
 
 function orderCard(order, type) {
   const deliveryStatus = order.deliveryStatus || order.status || "New";
@@ -561,18 +551,20 @@ function dateText(value) {
   return isNaN(date) ? "-" : date.toLocaleString("en-IN");
 }
 
-async function renderDashboard() {
+function paintDashboard() {
   if (!partner || !currentUser) return;
 
-  const result = await loadOrders();
-  const available = result.availableOrders;
-  const mine = result.myOrders;
+  const available = latestAvailOrders.filter(order =>
+    order.mode !== "pickup" &&
+    isUnassigned(order) &&
+    ["Available", "Ready for Pickup", "Handed Over"].includes(order.deliveryStatus)
+  );
 
-  const active = mine.filter(order =>
+  const active = latestMyOrders.filter(order =>
     ["Accepted", "Handed Over", "Picked Up"].includes(order.deliveryStatus) &&
     order.status !== "Delivered"
   );
-  const completed = mine.filter(order => order.deliveryStatus === "Delivered" || order.status === "Delivered");
+  const completed = latestMyOrders.filter(order => order.deliveryStatus === "Delivered" || order.status === "Delivered");
 
   const todayStr = new Date().toDateString();
   const todayMoney = completed
@@ -617,6 +609,29 @@ async function renderDashboard() {
     : "<p>No earnings yet.</p>";
 }
 
+function startDeliveryLiveDashboard() {
+  if (!partner || !currentUser) return;
+  stopDeliveryListeners();
+
+  unsubAvailOrders = onSnapshot(
+    query(collection(db, "orders"), where("deliveryStatus", "in", ["Available", "Ready for Pickup", "Handed Over"])),
+    snap => {
+      latestAvailOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      paintDashboard();
+    },
+    e => console.error(e)
+  );
+
+  unsubMyOrders = onSnapshot(
+    query(collection(db, "orders"), where("deliveryPartnerUid", "==", currentUser.uid)),
+    snap => {
+      latestMyOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      paintDashboard();
+    },
+    e => console.error(e)
+  );
+}
+
 window.acceptOrder = async function (id) {
   if (!isOnline) return showMessage("Please go Online first.", true);
 
@@ -637,7 +652,6 @@ window.acceptOrder = async function (id) {
         updatedAt: serverTimestamp()
       });
     });
-    await renderDashboard();
     showMessage("Order accepted successfully.");
   } catch (error) {
     console.error(error);
@@ -660,7 +674,6 @@ window.pickupOrder = async function (id) {
         updatedAt: serverTimestamp()
       });
     });
-    await renderDashboard();
     showMessage("Order marked as Picked Up.");
   } catch (error) {
     console.error(error);
@@ -686,7 +699,6 @@ window.deliverOrder = async function (id) {
         updatedAt: serverTimestamp()
       });
     });
-    await renderDashboard();
     showMessage("Order marked as Delivered.");
   } catch (error) {
     console.error(error);
