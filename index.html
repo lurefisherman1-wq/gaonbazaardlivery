@@ -178,54 +178,24 @@ hr{margin:20px 0;border:0;border-top:1px solid #eee}
 </div>
 
 <footer>© 2026 GaonBazaar Delivery Partner</footer>
+
 <script type="module">
-
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
-
-import {
-getAuth,
-onAuthStateChanged,
-createUserWithEmailAndPassword,
-signInWithEmailAndPassword,
-sendPasswordResetEmail,
-signOut
-} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-auth.js";
-
-import {
-getFirestore,
-doc,
-getDoc,
-setDoc,
-updateDoc,
-collection,
-getDocs,
-query,
-where,
-orderBy,
-serverTimestamp,
-runTransaction
-} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
-
-import {
-getStorage,
-ref,
-uploadBytes,
-getDownloadURL
-} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-storage.js";
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, orderBy, serverTimestamp, runTransaction } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
 
 const firebaseConfig = {
-apiKey: "AIzaSyCuSO-U8o1QYUSR2Ay-mBb7orjgLj4H448",
-authDomain: "gaonbazaar-297a8.firebaseapp.com",
-projectId: "gaonbazaar-297a8",
-storageBucket: "gaonbazaar-297a8.firebasestorage.app",
-messagingSenderId: "381925642784",
-appId: "1:381925642784:web:72c4acd4ac69c6605a6245"
+  apiKey: "AIzaSyCuSO-U8o1QYUSR2Ay-mBb7orjgLj4H448",
+  authDomain: "gaonbazaar-297a8.firebaseapp.com",
+  projectId: "gaonbazaar-297a8",
+  storageBucket: "gaonbazaar-297a8.firebasestorage.app",
+  messagingSenderId: "381925642784",
+  appId: "1:381925642784:web:72c4acd4ac69c6605a6245"
 };
 
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(firebaseConfig, "GaonBazaarDelivery");
 const auth = getAuth(app);
 const db = getFirestore(app);
-const storage = getStorage(app);
 
 let currentUser = null;
 let registrationInProgress = false;
@@ -234,825 +204,495 @@ let isOnline = false;
 let refreshTimer = null;
 
 const $ = id => document.getElementById(id);
-
-const money = value =>
-"₹" + Number(value || 0).toLocaleString("en-IN", {
-maximumFractionDigits: 2
-});
-
-const esc = value =>
-String(value ?? "").replace(/[&<>"']/g, char => ({
-"&":"&amp;",
-"<":"&lt;",
-">":"&gt;",
-'"':"&quot;",
-"'":"&#39;"
+const money = value => "₹" + Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 }[char]));
 
-const orderFee = order =>
-Number(order?.deliveryFee ?? order?.deliveryPayout ?? order?.payout ?? 0);
+const orderFee = order => Number(order?.deliveryFee ?? order?.deliveryPayout ?? order?.payout ?? 0);
+const isUnassigned = order => !order?.deliveryPartnerUid || String(order.deliveryPartnerUid).trim() === "";
 
-function showMessage(text,error=false) {
-const message = $("message");
-message.textContent = text;
-message.style.display = "block";
-message.style.background = error ? "#ffe9e9" : "#fff2d8";
-message.style.color = error ? "#a11" : "#765000";
-window.scrollTo({top:0,behavior:"smooth"});
+function showMessage(text, error = false) {
+  const message = $("message");
+  message.textContent = text;
+  message.style.display = "block";
+  message.style.background = error ? "#ffe9e9" : "#fff2d8";
+  message.style.color = error ? "#a11" : "#765000";
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function showPage(id) {
-document.querySelectorAll(".container > section").forEach(section => {
-section.classList.add("hidden");
-});
-$(id).classList.remove("hidden");
-$("message").style.display = "none";
+  document.querySelectorAll(".container > section").forEach(section => section.classList.add("hidden"));
+  $(id).classList.remove("hidden");
+  $("message").style.display = "none";
 }
 
 window.showPage = showPage;
 
 function firebaseError(error) {
-const messages = {
-"auth/email-already-in-use":"This email is already registered.",
-"auth/invalid-email":"Invalid email address.",
-"auth/weak-password":"Password must contain at least 6 characters.",
-"auth/invalid-credential":"Incorrect email or password.",
-"auth/user-not-found":"Account not found.",
-"auth/wrong-password":"Incorrect password.",
-"auth/too-many-requests":"Too many attempts. Please try again later.",
-"auth/network-request-failed":"Network error. Check your internet connection.",
-"permission-denied":"Firebase permission denied. Check Firestore Security Rules.",
-"storage/unauthorized":"Photo upload permission denied. Check Storage Rules."
-};
-return messages[error?.code] || error?.message || "Something went wrong.";
+  const messages = {
+    "auth/email-already-in-use": "This email is already registered.",
+    "auth/invalid-email": "Invalid email address.",
+    "auth/weak-password": "Password must contain at least 6 characters.",
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/user-not-found": "Account not found.",
+    "auth/wrong-password": "Incorrect password.",
+    "auth/too-many-requests": "Too many attempts. Please try again later.",
+    "auth/network-request-failed": "Network error. Check your internet connection.",
+    "permission-denied": "Firebase permission denied. Check Firestore Security Rules."
+  };
+  return messages[error?.code] || error?.message || "Something went wrong.";
 }
 
-/* REGISTRATION */
-
-window.register = async function() {
-
-const name = $("regName").value.trim();
-const mobile = $("regMobile").value.trim();
-const email = $("regEmail").value.trim().toLowerCase();
-const password = $("regPassword").value;
-const confirmPassword = $("regConfirm").value;
-const address = $("regAddress").value.trim();
-const city = $("regCity").value.trim();
-const licence = $("regLicence").value.trim();
-const photoFile = $("regPhoto").files[0];
-
-if (!name || !mobile || !email || !password ||
-!confirmPassword || !address || !city) {
-return showMessage("Please fill all required fields.",true);
+function compressPhotoToDataUrl(file, maxSize = 240, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
-if (!/^[0-9]{10}$/.test(mobile)) {
-return showMessage("Enter a valid 10-digit mobile number.",true);
-}
+window.register = async function () {
+  const name = $("regName").value.trim();
+  const mobile = $("regMobile").value.trim();
+  const email = $("regEmail").value.trim().toLowerCase();
+  const password = $("regPassword").value;
+  const confirmPassword = $("regConfirm").value;
+  const address = $("regAddress").value.trim();
+  const city = $("regCity").value.trim();
+  const licence = $("regLicence").value.trim();
+  const photoFile = $("regPhoto").files[0];
 
-if (password.length < 6) {
-return showMessage("Password must be at least 6 characters.",true);
-}
+  if (!name || !mobile || !email || !password || !confirmPassword || !address || !city) {
+    return showMessage("Please fill all required fields.", true);
+  }
+  if (!/^[0-9]{10}$/.test(mobile)) return showMessage("Enter a valid 10-digit mobile number.", true);
+  if (password.length < 6) return showMessage("Password must be at least 6 characters.", true);
+  if (password !== confirmPassword) return showMessage("Passwords do not match.", true);
+  if (photoFile && !photoFile.type.startsWith("image/")) return showMessage("Please select a valid image.", true);
+  if (photoFile && photoFile.size > 4 * 1024 * 1024) return showMessage("Profile photo must be smaller than 4 MB.", true);
 
-if (password !== confirmPassword) {
-return showMessage("Passwords do not match.",true);
-}
+  try {
+    registrationInProgress = true;
+    const credential = await createUserWithEmailAndPassword(auth, email, password);
+    const uid = credential.user.uid;
 
-if (photoFile && !photoFile.type.startsWith("image/")) {
-return showMessage("Please select a valid image.",true);
-}
+    let photoData = "";
+    if (photoFile) {
+      photoData = await compressPhotoToDataUrl(photoFile);
+    }
 
-if (photoFile && photoFile.size > 2 * 1024 * 1024) {
-return showMessage("Profile photo must be smaller than 2 MB.",true);
-}
+    const profile = {
+      uid,
+      name,
+      mobile,
+      email,
+      address,
+      city,
+      licence,
+      photoURL: photoData,
+      role: "delivery",
+      status: "Pending Approval",
+      online: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
 
-try {
+    await setDoc(doc(db, "users", uid), profile);
+    await setDoc(doc(db, "deliveryPartners", uid), profile);
 
-registrationInProgress = true;
+    await signOut(auth);
+    registrationInProgress = false;
 
-const credential = await createUserWithEmailAndPassword(
-auth,
-email,
-password
-);
+    $("regPassword").value = "";
+    $("regConfirm").value = "";
 
-const uid = credential.user.uid;
-let photoURL = "";
-
-if (photoFile) {
-const photoRef = ref(
-storage,
-"deliveryPartners/" + uid + "/profile_" + Date.now()
-);
-
-await uploadBytes(photoRef,photoFile);
-photoURL = await getDownloadURL(photoRef);
-}
-
-const profile = {
-uid:uid,
-name:name,
-mobile:mobile,
-email:email,
-address:address,
-city:city,
-licence:licence,
-photoURL:photoURL,
-role:"delivery",
-status:"Pending Approval",
-online:false,
-createdAt:serverTimestamp(),
-updatedAt:serverTimestamp()
-};
-
-await setDoc(doc(db,"users",uid),profile);
-await setDoc(doc(db,"deliveryPartners",uid),profile);
-
-await signOut(auth);
-
-registrationInProgress = false;
-
-$("regPassword").value = "";
-$("regConfirm").value = "";
-
-showPage("loginPage");
-showMessage("Registration submitted successfully. Please wait for Admin approval.");
-
-} catch(error) {
-
-registrationInProgress = false;
-
-console.error(error);
-showMessage(firebaseError(error),true);
-
-}
+    showPage("loginPage");
+    showMessage("Registration submitted successfully. Please wait for Admin approval.");
+  } catch (error) {
+    registrationInProgress = false;
+    console.error(error);
+    showMessage(firebaseError(error), true);
+  }
 };
 
-/* LOGIN */
-
-window.login = async function() {
-
-const email = $("loginEmail").value.trim().toLowerCase();
-const password = $("loginPassword").value;
-
-if (!email || !password) {
-return showMessage("Enter your email and password.",true);
-}
-
-try {
-await signInWithEmailAndPassword(auth,email,password);
-} catch(error) {
-console.error(error);
-showMessage(firebaseError(error),true);
-}
+window.login = async function () {
+  const email = $("loginEmail").value.trim().toLowerCase();
+  const password = $("loginPassword").value;
+  if (!email || !password) return showMessage("Enter your email and password.", true);
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+  } catch (error) {
+    console.error(error);
+    showMessage(firebaseError(error), true);
+  }
 };
 
-/* FORGOT PASSWORD */
-
-window.forgotPassword = async function() {
-
-const email = $("loginEmail").value.trim().toLowerCase();
-
-if (!email) {
-return showMessage("Enter your registered email first.",true);
-}
-
-try {
-await sendPasswordResetEmail(auth,email);
-showMessage("Password reset email sent. Check your inbox and spam folder.");
-} catch(error) {
-showMessage(firebaseError(error),true);
-}
+window.forgotPassword = async function () {
+  const email = $("loginEmail").value.trim().toLowerCase();
+  if (!email) return showMessage("Enter your registered email first.", true);
+  try {
+    await sendPasswordResetEmail(auth, email);
+    showMessage("Password reset email sent. Check your inbox and spam folder.");
+  } catch (error) {
+    showMessage(firebaseError(error), true);
+  }
 };
 
-/* LOGOUT */
-
-window.logout = async function() {
-
-try {
-
-if (partner && currentUser) {
-await updateDoc(doc(db,"deliveryPartners",currentUser.uid),{
-online:false,
-updatedAt:serverTimestamp()
-}).catch(() => {});
-}
-
-await signOut(auth);
-
-} catch(error) {
-showMessage(firebaseError(error),true);
-}
+window.logout = async function () {
+  try {
+    if (partner && currentUser) {
+      await updateDoc(doc(db, "deliveryPartners", currentUser.uid), { online: false, updatedAt: serverTimestamp() }).catch(() => {});
+      await updateDoc(doc(db, "users", currentUser.uid), { online: false, updatedAt: serverTimestamp() }).catch(() => {});
+    }
+    await signOut(auth);
+  } catch (error) {
+    showMessage(firebaseError(error), true);
+  }
 };
 
-/* AUTH STATE */
-
-onAuthStateChanged(auth,async user => {
-
-currentUser = user;
-
-if (registrationInProgress) return;
-
-$("logoutBtn").classList.toggle("hidden",!user);
-
-if (!user) {
-clearInterval(refreshTimer);
-partner = null;
-isOnline = false;
-showPage("loginPage");
-return;
-}
-
-try {
-
-const userSnapshot = await getDoc(doc(db,"users",user.uid));
-
-if (!userSnapshot.exists()) {
-await signOut(auth);
-return showMessage("User profile not found. Please contact Admin.",true);
-}
-
-const userData = userSnapshot.data();
-
-/* ADMIN LOGIN */
-
-if (userData.role === "admin") {
-showPage("adminPage");
-await renderAdmin();
-return;
-}
-
-/* DELIVERY LOGIN */
-
-if (userData.role !== "delivery") {
-await signOut(auth);
-return showMessage("This account is not registered as a delivery partner.",true);
-}
-
-const partnerSnapshot = await getDoc(
-doc(db,"deliveryPartners",user.uid)
-);
-
-if (!partnerSnapshot.exists()) {
-await signOut(auth);
-return showMessage("Delivery partner profile not found.",true);
-}
-
-partner = {
-uid:user.uid,
-...partnerSnapshot.data()
-};
-
-if (partner.status === "Pending Approval") {
-showPage("pendingPage");
-return;
-}
-
-if (partner.status === "Rejected") {
-showPage("rejectedPage");
-return;
-}
-
-if (!["Approved","Active","approved","active"].includes(partner.status)) {
-await signOut(auth);
-return showMessage("Your account is not approved yet.",true);
-}
-
-isOnline = !!partner.online;
-
-showPage("dashboardPage");
-await renderDashboard();
-
-clearInterval(refreshTimer);
-
-refreshTimer = setInterval(() => {
-renderDashboard().catch(error => console.error(error));
-},20000);
-
-} catch(error) {
-console.error(error);
-showMessage(firebaseError(error),true);
-}
-
-});
-
-/* ADMIN DASHBOARD */
-
-async function renderAdmin() {
-
-const partnerQuery = query(
-collection(db,"deliveryPartners"),
-orderBy("createdAt","desc")
-);
-
-const partnerSnapshot = await getDocs(partnerQuery);
-
-const partners = partnerSnapshot.docs.map(item => ({
-uid:item.id,
-...item.data()
-}));
-
-$("pendingCount").textContent =
-partners.filter(p => p.status === "Pending Approval").length;
-
-$("approvedCount").textContent =
-partners.filter(p => ["Approved","Active","approved","active"].includes(p.status)).length;
-
-$("rejectedCount").textContent =
-partners.filter(p => p.status === "Rejected").length;
-
-$("applications").innerHTML = partners.length
-? partners.map(p => `
-<div class="order">
-<div class="row">
-<h3>${esc(p.name)}</h3>
-<span class="status">${esc(p.status)}</span>
-</div>
-
-<p>Mobile: ${esc(p.mobile)}</p>
-<p>Email: ${esc(p.email)}</p>
-<p>Address: ${esc(p.address)}, ${esc(p.city)}</p>
-<p>Licence: ${esc(p.licence || "-")}</p>
-
-${p.photoURL ? `
-<img src="${esc(p.photoURL)}" alt="Partner photo"
-style="width:65px;height:65px;object-fit:cover;border-radius:50%;margin:10px 0">
-` : ""}
-
-${p.status === "Pending Approval" ? `
-<br>
-<button class="primary" onclick="approvePartner('${p.uid}')">Approve</button>
-<button class="danger" onclick="rejectPartner('${p.uid}')">Reject</button>
-` : ""}
-</div>
-`).join("")
-: "<p>No partner applications yet.</p>";
-
-const orderSnapshot = await getDocs(collection(db,"orders"));
-
-const orders = orderSnapshot.docs.map(item => ({
-id:item.id,
-...item.data()
-}));
-
-$("adminOrders").innerHTML = orders.length
-? orders.slice(0,50).map(o => `
-<div class="order">
-<div class="row">
-<b>Order #${esc(o.id)}</b>
-<span class="status">${esc(o.deliveryStatus || o.status || "New")}</span>
-</div>
-<p>Customer: ${esc(o.customerName || o.customer || "-")}</p>
-<p>Address: ${esc(o.address || o.deliveryAddress || "-")}</p>
-<p>Delivery Partner: ${esc(o.deliveryPartnerName || "Not assigned")}</p>
-<p>Order Amount: ${money(o.total || 0)}</p>
-<p>Delivery Fee: ${money(orderFee(o))}</p>
-</div>
-`).join("")
-: "<p>No orders found.</p>";
-}
-
-/* APPROVE PARTNER */
-
-window.approvePartner = async function(uid) {
-
-try {
-
-await updateDoc(doc(db,"deliveryPartners",uid),{
-status:"Approved",
-approvedAt:serverTimestamp(),
-updatedAt:serverTimestamp()
-});
-
-await updateDoc(doc(db,"users",uid),{
-status:"Approved",
-updatedAt:serverTimestamp()
-});
-
-await renderAdmin();
-showMessage("Delivery partner approved.");
-
-} catch(error) {
-showMessage(firebaseError(error),true);
-}
-};
-
-/* REJECT PARTNER */
-
-window.rejectPartner = async function(uid) {
-
-if (!confirm("Reject this delivery partner application?")) return;
-
-try {
-
-await updateDoc(doc(db,"deliveryPartners",uid),{
-status:"Rejected",
-online:false,
-updatedAt:serverTimestamp()
-});
-
-await updateDoc(doc(db,"users",uid),{
-status:"Rejected",
-online:false,
-updatedAt:serverTimestamp()
-});
-
-await renderAdmin();
-showMessage("Application rejected.");
-
-} catch(error) {
-showMessage(firebaseError(error),true);
-}
-};
-
-/* ONLINE / OFFLINE */
-
-window.toggleOnline = async function() {
-
-if (!partner || !currentUser) return;
-
-const nextStatus = !isOnline;
-
-try {
-
-await updateDoc(doc(db,"deliveryPartners",currentUser.uid),{
-online:nextStatus,
-updatedAt:serverTimestamp()
-});
-
-await updateDoc(doc(db,"users",currentUser.uid),{
-online:nextStatus,
-updatedAt:serverTimestamp()
-});
-
-isOnline = nextStatus;
-partner.online = nextStatus;
-
-await renderDashboard();
-
-showMessage(
-nextStatus
-? "You are now Online. You can receive delivery orders."
-: "You are now Offline."
-);
-
-} catch(error) {
-showMessage(firebaseError(error),true);
-}
-};
-
-/* LOAD ORDERS */
-
-async function loadOrders() {
-
-  if (!currentUser) {
-    throw new Error("Delivery Partner login nahi hai.");
+onAuthStateChanged(auth, async user => {
+  currentUser = user;
+  if (registrationInProgress) return;
+  $("logoutBtn").classList.toggle("hidden", !user);
+
+  if (!user) {
+    clearInterval(refreshTimer);
+    partner = null;
+    isOnline = false;
+    showPage("loginPage");
+    return;
   }
 
-  const availableQuery = query(
-    collection(db, "orders"),
-    where("deliveryStatus", "in", [
-      "Available",
-      "Ready for Pickup",
-      "Handed Over"
-    ])
-  );
+  try {
+    const userSnapshot = await getDoc(doc(db, "users", user.uid));
+    if (!userSnapshot.exists()) {
+      await signOut(auth);
+      return showMessage("User profile not found. Please contact Admin.", true);
+    }
 
-  const myOrdersQuery = query(
-    collection(db, "orders"),
-    where("deliveryPartnerUid", "==", currentUser.uid)
-  );
+    const userData = userSnapshot.data();
+    if (userData.role === "admin") {
+      showPage("adminPage");
+      await renderAdmin();
+      return;
+    }
 
-  const [availableSnapshot, myOrdersSnapshot] = await Promise.all([
-    getDocs(availableQuery),
-    getDocs(myOrdersQuery)
-  ]);
+    if (userData.role !== "delivery") {
+      await signOut(auth);
+      return showMessage("This account is not registered as a delivery partner.", true);
+    }
 
-  const availableOrders = availableSnapshot.docs.map(item => ({
-    id: item.id,
-    ...item.data()
-  }));
+    const partnerSnapshot = await getDoc(doc(db, "deliveryPartners", user.uid));
+    if (!partnerSnapshot.exists()) {
+      await signOut(auth);
+      return showMessage("Delivery partner profile not found.", true);
+    }
 
-  const myOrders = myOrdersSnapshot.docs.map(item => ({
-    id: item.id,
-    ...item.data()
-  }));
+    partner = { uid: user.uid, ...partnerSnapshot.data() };
+
+    if (partner.status === "Pending Approval") return showPage("pendingPage");
+    if (partner.status === "Rejected") return showPage("rejectedPage");
+    if (!["Approved", "Active", "approved", "active"].includes(partner.status)) {
+      await signOut(auth);
+      return showMessage("Your account is not approved yet.", true);
+    }
+
+    isOnline = !!partner.online;
+    showPage("dashboardPage");
+    await renderDashboard();
+
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => {
+      renderDashboard().catch(error => console.error(error));
+    }, 20000);
+  } catch (error) {
+    console.error(error);
+    showMessage(firebaseError(error), true);
+  }
+});
+
+async function renderAdmin() {
+  const partnerSnapshot = await getDocs(query(collection(db, "deliveryPartners"), orderBy("createdAt", "desc")));
+  const partners = partnerSnapshot.docs.map(item => ({ uid: item.id, ...item.data() }));
+
+  $("pendingCount").textContent = partners.filter(p => p.status === "Pending Approval").length;
+  $("approvedCount").textContent = partners.filter(p => ["Approved", "Active", "approved", "active"].includes(p.status)).length;
+  $("rejectedCount").textContent = partners.filter(p => p.status === "Rejected").length;
+
+  $("applications").innerHTML = partners.length
+    ? partners.map(p => `
+        <div class="order">
+          <div class="row"><h3>${esc(p.name)}</h3><span class="status">${esc(p.status)}</span></div>
+          <p>Mobile: ${esc(p.mobile)}</p>
+          <p>Email: ${esc(p.email)}</p>
+          <p>Address: ${esc(p.address)}, ${esc(p.city)}</p>
+          <p>Licence: ${esc(p.licence || "-")}</p>
+          ${p.photoURL ? `<img src="${esc(p.photoURL)}" alt="Partner photo" style="width:65px;height:65px;object-fit:cover;border-radius:50%;margin:10px 0">` : ""}
+          ${p.status === "Pending Approval" ? `<br><button class="primary" onclick="approvePartner('${p.uid}')">Approve</button><button class="danger" onclick="rejectPartner('${p.uid}')">Reject</button>` : ""}
+        </div>
+      `).join("")
+    : "<p>No partner applications yet.</p>";
+
+  const orderSnapshot = await getDocs(collection(db, "orders"));
+  const orders = orderSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+
+  $("adminOrders").innerHTML = orders.length
+    ? orders.slice(0, 50).map(o => `
+        <div class="order">
+          <div class="row"><b>Order #${esc(o.id)}</b><span class="status">${esc(o.deliveryStatus || o.status || "New")}</span></div>
+          <p>Customer: ${esc(o.customerName || o.customer || "-")}</p>
+          <p>Address: ${esc(o.address || o.deliveryAddress || "-")}</p>
+          <p>Delivery Partner: ${esc(o.deliveryPartnerName || "Not assigned")}</p>
+          <p>Order Amount: ${money(o.total || 0)}</p>
+          <p>Delivery Fee: ${money(orderFee(o))}</p>
+        </div>
+      `).join("")
+    : "<p>No orders found.</p>";
+}
+
+window.approvePartner = async function (uid) {
+  try {
+    await updateDoc(doc(db, "deliveryPartners", uid), { status: "Approved", approvedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, "users", uid), { status: "Approved", updatedAt: serverTimestamp() });
+    await renderAdmin();
+    showMessage("Delivery partner approved.");
+  } catch (error) {
+    showMessage(firebaseError(error), true);
+  }
+};
+
+window.rejectPartner = async function (uid) {
+  if (!confirm("Reject this delivery partner application?")) return;
+  try {
+    await updateDoc(doc(db, "deliveryPartners", uid), { status: "Rejected", online: false, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, "users", uid), { status: "Rejected", online: false, updatedAt: serverTimestamp() });
+    await renderAdmin();
+    showMessage("Application rejected.");
+  } catch (error) {
+    showMessage(firebaseError(error), true);
+  }
+};
+
+window.toggleOnline = async function () {
+  if (!partner || !currentUser) return;
+  const nextStatus = !isOnline;
+  try {
+    await updateDoc(doc(db, "deliveryPartners", currentUser.uid), { online: nextStatus, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, "users", currentUser.uid), { online: nextStatus, updatedAt: serverTimestamp() });
+    isOnline = nextStatus;
+    partner.online = nextStatus;
+    await renderDashboard();
+    showMessage(nextStatus ? "You are now Online. You can receive delivery orders." : "You are now Offline.");
+  } catch (error) {
+    showMessage(firebaseError(error), true);
+  }
+};
+
+async function loadOrders() {
+  if (!currentUser) throw new Error("Delivery Partner login nahi hai.");
+
+  const availableQuery = query(collection(db, "orders"), where("deliveryStatus", "in", ["Available", "Ready for Pickup", "Handed Over"]));
+  const myOrdersQuery = query(collection(db, "orders"), where("deliveryPartnerUid", "==", currentUser.uid));
+
+  const [availableSnapshot, myOrdersSnapshot] = await Promise.all([getDocs(availableQuery), getDocs(myOrdersQuery)]);
+
+  const availableOrders = availableSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+  const myOrders = myOrdersSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
 
   return {
     availableOrders: availableOrders.filter(order =>
       order.mode !== "pickup" &&
-      !order.deliveryPartnerUid &&
+      isUnassigned(order) &&
       ["Available", "Ready for Pickup", "Handed Over"].includes(order.deliveryStatus)
     ),
     myOrders
   };
 }
 
-function orderCard(order,type) {
+function orderCard(order, type) {
+  const deliveryStatus = order.deliveryStatus || order.status || "New";
+  const orderStatus = order.status || deliveryStatus;
+  const customer = order.customerName || order.customer || "Customer";
+  const address = order.address || order.deliveryAddress || "Address not provided";
+  const fee = orderFee(order);
 
-const deliveryStatus = order.deliveryStatus || order.status || "New";
-const orderStatus = order.status || deliveryStatus;
-const customer = order.customerName || order.customer || "Customer";
-const address = order.address || order.deliveryAddress || "Address not provided";
-const fee = orderFee(order);
+  const items = Array.isArray(order.items)
+    ? order.items.map(item => `${item.name || item.productName || "Item"} × ${item.qty || item.quantity || 1}`).join(", ")
+    : "";
 
-const items = Array.isArray(order.items)
-? order.items.map(item =>
-`${item.name || item.productName || "Item"} × ${item.qty || item.quantity || 1}`
-).join(", ")
-: "";
-
-return `
-<div class="order">
-<div class="row">
-<h3>Order #${esc(order.id)}</h3>
-<span class="status">${esc(deliveryStatus)} (${esc(orderStatus)})</span>
-</div>
-
-<p><b>Customer:</b> ${esc(customer)}</p>
-<p><b>Delivery Address:</b> ${esc(address)}</p>
-
-${items ? `<p><b>Items:</b> ${esc(items)}</p>` : ""}
-
-<p><b>Order Amount:</b> ${money(order.total || 0)}</p>
-<p><b>Delivery Earnings (Fee):</b> ${money(fee)}</p>
-
-${order.customerPhone
-? `<p><b>Customer Mobile:</b> ${esc(order.customerPhone)}</p>`
-: ""}
-
-${type === "available"
-? `<br><button class="primary" onclick="acceptOrder('${order.id}')">Accept Order</button>`
-: ""}
-
-${type === "active" && ["Accepted","Handed Over"].includes(deliveryStatus)
-? `<br><button class="primary" onclick="pickupOrder('${order.id}')">Mark Picked Up</button>`
-: ""}
-
-${type === "active" && deliveryStatus === "Picked Up"
-? `<br><button class="primary" onclick="deliverOrder('${order.id}')">Mark Delivered</button>`
-: ""}
-
-<p class="muted" style="margin-top:10px">
-Created: ${esc(dateText(order.createdAt))}
-</p>
-</div>
-`;
+  return `
+    <div class="order">
+      <div class="row"><h3>Order #${esc(order.id)}</h3><span class="status">${esc(deliveryStatus)} (${esc(orderStatus)})</span></div>
+      <p><b>Customer:</b> ${esc(customer)}</p>
+      <p><b>Delivery Address:</b> ${esc(address)}</p>
+      ${items ? `<p><b>Items:</b> ${esc(items)}</p>` : ""}
+      <p><b>Order Amount:</b> ${money(order.total || 0)}</p>
+      <p><b>Delivery Earnings (Fee):</b> ${money(fee)}</p>
+      ${order.customerPhone ? `<p><b>Customer Mobile:</b> ${esc(order.customerPhone)}</p>` : ""}
+      ${type === "available" ? `<br><button class="primary" onclick="acceptOrder('${order.id}')">Accept Order</button>` : ""}
+      ${type === "active" && ["Accepted", "Handed Over"].includes(deliveryStatus) ? `<br><button class="primary" onclick="pickupOrder('${order.id}')">Mark Picked Up</button>` : ""}
+      ${type === "active" && deliveryStatus === "Picked Up" ? `<br><button class="primary" onclick="deliverOrder('${order.id}')">Mark Delivered</button>` : ""}
+      <p class="muted" style="margin-top:10px">Created: ${esc(dateText(order.createdAt))}</p>
+    </div>
+  `;
 }
-
-/* DATE */
 
 function dateText(value) {
-
-if (!value) return "-";
-
-const date = value.toDate
-? value.toDate()
-: new Date(value);
-
-return isNaN(date)
-? "-"
-: date.toLocaleString("en-IN");
+  if (!value) return "-";
+  const date = value.toDate ? value.toDate() : new Date(value);
+  return isNaN(date) ? "-" : date.toLocaleString("en-IN");
 }
-
-/* DELIVERY DASHBOARD */
 
 async function renderDashboard() {
+  if (!partner || !currentUser) return;
 
-if (!partner || !currentUser) return;
+  const result = await loadOrders();
+  const available = result.availableOrders;
+  const mine = result.myOrders;
 
-const result = await loadOrders();
+  const active = mine.filter(order => ["Accepted", "Handed Over", "Picked Up"].includes(order.deliveryStatus));
+  const completed = mine.filter(order => order.deliveryStatus === "Delivered" || order.status === "Delivered");
 
-const available = result.availableOrders;
-const mine = result.myOrders;
+  const todayStr = new Date().toDateString();
+  const todayMoney = completed
+    .filter(order => {
+      const date = order.deliveredAt?.toDate ? order.deliveredAt.toDate() : new Date(order.deliveredAt || 0);
+      return !isNaN(date) && date.toDateString() === todayStr;
+    })
+    .reduce((acc, order) => acc + orderFee(order), 0);
 
-const active = mine.filter(order =>
-["Accepted","Handed Over","Picked Up"].includes(order.deliveryStatus)
-);
+  const totalMoney = completed.reduce((acc, order) => acc + orderFee(order), 0);
 
-const completed = mine.filter(order =>
-order.deliveryStatus === "Delivered" || order.status === "Delivered"
-);
+  $("welcomeName").textContent = "Welcome, " + (partner.name || "Partner");
+  $("onlineText").textContent = isOnline ? "You are Online" : "You are Offline";
+  $("onlineBtn").textContent = isOnline ? "Go Offline" : "Go Online";
+  $("onlineBtn").className = isOnline ? "danger" : "primary";
 
-const today = new Date().toDateString();
+  $("availableCount").textContent = isOnline ? available.length : 0;
+  $("activeCount").textContent = active.length;
+  $("completedCount").textContent = completed.length;
 
-const todayMoney = completed
-.filter(order => {
-const date = order.deliveredAt?.toDate
-? order.deliveredAt.toDate()
-: new Date(order.deliveredAt || 0);
+  $("todayEarnings").textContent = money(todayMoney);
+  $("totalEarnings").textContent = money(totalMoney);
+  $("earnToday").textContent = money(todayMoney);
+  $("earnTotal").textContent = money(totalMoney);
+  $("earnDeliveries").textContent = completed.length;
 
-return !isNaN(date) && date.toDateString() === today;
-})
-.reduce((sum,order) => sum + orderFee(order), 0);
+  $("availableTab").innerHTML = isOnline
+    ? available.map(order => orderCard(order, "available")).join("") || "<p>No available orders right now.</p>"
+    : "<p>You are Offline. Go Online to see available orders.</p>";
+  $("activeTab").innerHTML = active.map(order => orderCard(order, "active")).join("") || "<p>No active deliveries.</p>";
+  $("historyTab").innerHTML = completed.map(order => orderCard(order, "history")).join("") || "<p>No completed deliveries yet.</p>";
 
-const totalMoney = completed.reduce((sum,order) => sum + orderFee(order), 0);
-
-$("welcomeName").textContent = "Welcome, " + (partner.name || "Partner");
-
-$("onlineText").textContent = isOnline
-? "You are Online"
-: "You are Offline";
-
-$("onlineBtn").textContent = isOnline
-? "Go Offline"
-: "Go Online";
-
-$("onlineBtn").className = isOnline
-? "danger"
-: "primary";
-
-$("availableCount").textContent = isOnline ? available.length : 0;
-$("activeCount").textContent = active.length;
-$("completedCount").textContent = completed.length;
-
-$("todayEarnings").textContent = money(todayMoney);
-$("totalEarnings").textContent = money(totalMoney);
-
-$("earnToday").textContent = money(todayMoney);
-$("earnTotal").textContent = money(totalMoney);
-$("earnDeliveries").textContent = completed.length;
-
-$("availableTab").innerHTML = isOnline
-? available.map(order => orderCard(order,"available")).join("") ||
-"<p>No available orders right now.</p>"
-: "<p>You are Offline. Go Online to see available orders.</p>";
-
-$("activeTab").innerHTML =
-active.map(order => orderCard(order,"active")).join("") ||
-"<p>No active deliveries.</p>";
-
-$("historyTab").innerHTML =
-completed.map(order => orderCard(order,"history")).join("") ||
-"<p>No completed deliveries yet.</p>";
-
-$("earningsHistory").innerHTML = completed.length
-? completed.map(order => `
-<div class="order">
-<b>Order #${esc(order.id)}</b>
-<p>Delivery Earnings: ${money(orderFee(order))}</p>
-<p>Date: ${esc(dateText(order.deliveredAt || order.updatedAt))}</p>
-<span class="status">Delivered</span>
-</div>
-`).join("")
-: "<p>No earnings yet.</p>";
+  $("earningsHistory").innerHTML = completed.length
+    ? completed.map(order => `
+        <div class="order">
+          <b>Order #${esc(order.id)}</b>
+          <p>Delivery Earnings: ${money(orderFee(order))}</p>
+          <p>Date: ${esc(dateText(order.deliveredAt || order.updatedAt))}</p>
+          <span class="status">Delivered</span>
+        </div>
+      `).join("")
+    : "<p>No earnings yet.</p>";
 }
 
-/* ACCEPT ORDER */
+window.acceptOrder = async function (id) {
+  if (!isOnline) return showMessage("Please go Online first.", true);
 
-window.acceptOrder = async function(id) {
-
-if (!isOnline) {
-return showMessage("Please go Online first.",true);
-}
-
-try {
-
-const orderRef = doc(db,"orders",id);
-
-await runTransaction(db,async transaction => {
-
-const snapshot = await transaction.get(orderRef);
-
-if (!snapshot.exists()) {
-throw new Error("Order no longer exists.");
-}
-
-const order = snapshot.data();
-
-if (
-order.deliveryPartnerUid ||
-!["Available","Ready for Pickup","Handed Over"].includes(order.deliveryStatus)
-) {
-throw new Error("This order has already been assigned or is no longer available.");
-}
-
-transaction.update(orderRef,{
-deliveryPartnerUid:currentUser.uid,
-deliveryPartnerName:partner.name,
-deliveryStatus:"Accepted",
-acceptedAt:serverTimestamp(),
-updatedAt:serverTimestamp()
-});
-
-});
-
-await renderDashboard();
-showMessage("Order accepted successfully.");
-
-} catch(error) {
-console.error(error);
-showMessage(error.message || firebaseError(error),true);
-}
+  try {
+    const orderRef = doc(db, "orders", id);
+    await runTransaction(db, async transaction => {
+      const snapshot = await transaction.get(orderRef);
+      if (!snapshot.exists()) throw new Error("Order no longer exists.");
+      const order = snapshot.data();
+      if (!isUnassigned(order) || !["Available", "Ready for Pickup", "Handed Over"].includes(order.deliveryStatus)) {
+        throw new Error("This order has already been assigned or is no longer available.");
+      }
+      transaction.update(orderRef, {
+        deliveryPartnerUid: currentUser.uid,
+        deliveryPartnerName: partner.name,
+        deliveryStatus: "Accepted",
+        acceptedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    });
+    await renderDashboard();
+    showMessage("Order accepted successfully.");
+  } catch (error) {
+    console.error(error);
+    showMessage(error.message || firebaseError(error), true);
+  }
 };
 
-/* PICKUP ORDER */
-
-window.pickupOrder = async function(id) {
-
-try {
-
-const orderRef = doc(db,"orders",id);
-
-await runTransaction(db,async transaction => {
-
-const snapshot = await transaction.get(orderRef);
-
-if (!snapshot.exists()) {
-throw new Error("Order not found.");
-}
-
-const order = snapshot.data();
-
-if (order.deliveryPartnerUid !== currentUser.uid) {
-throw new Error("This order is not assigned to you.");
-}
-
-if (!["Accepted","Handed Over"].includes(order.deliveryStatus)) {
-throw new Error("Order is not ready for pickup.");
-}
-
-transaction.update(orderRef,{
-deliveryStatus:"Picked Up",
-pickedUpAt:serverTimestamp(),
-updatedAt:serverTimestamp()
-});
-
-});
-
-await renderDashboard();
-showMessage("Order marked as picked up.");
-
-} catch(error) {
-console.error(error);
-showMessage(error.message || firebaseError(error),true);
-}
+window.pickupOrder = async function (id) {
+  try {
+    const orderRef = doc(db, "orders", id);
+    await runTransaction(db, async transaction => {
+      const snapshot = await transaction.get(orderRef);
+      if (!snapshot.exists()) throw new Error("Order not found.");
+      const order = snapshot.data();
+      if (order.deliveryPartnerUid !== currentUser.uid) throw new Error("This order is not assigned to you.");
+      if (!["Accepted", "Handed Over"].includes(order.deliveryStatus)) throw new Error("Order is not ready for pickup.");
+      transaction.update(orderRef, {
+        deliveryStatus: "Picked Up",
+        pickedUpAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    });
+    await renderDashboard();
+    showMessage("Order marked as picked up.");
+  } catch (error) {
+    console.error(error);
+    showMessage(error.message || firebaseError(error), true);
+  }
 };
 
-/* COMPLETE DELIVERY */
+window.deliverOrder = async function (id) {
+  if (!confirm("Confirm that this order has been delivered to the customer?")) return;
 
-window.deliverOrder = async function(id) {
-
-if (!confirm("Confirm that this order has been delivered to the customer?")) {
-return;
-}
-
-try {
-
-const orderRef = doc(db,"orders",id);
-
-await runTransaction(db,async transaction => {
-
-const snapshot = await transaction.get(orderRef);
-
-if (!snapshot.exists()) {
-throw new Error("Order not found.");
-}
-
-const order = snapshot.data();
-
-if (order.deliveryPartnerUid !== currentUser.uid) {
-throw new Error("This order is not assigned to you.");
-}
-
-if (order.deliveryStatus !== "Picked Up") {
-throw new Error("Pick up the order before completing delivery.");
-}
-
-transaction.update(orderRef,{
-status:"Delivered",
-deliveryStatus:"Delivered",
-deliveredAt:serverTimestamp(),
-updatedAt:serverTimestamp()
-});
-
-});
-
-await renderDashboard();
-showMessage("Delivery marked completed.");
-
-} catch(error) {
-console.error(error);
-showMessage(error.message || firebaseError(error),true);
-}
+  try {
+    const orderRef = doc(db, "orders", id);
+    await runTransaction(db, async transaction => {
+      const snapshot = await transaction.get(orderRef);
+      if (!snapshot.exists()) throw new Error("Order not found.");
+      const order = snapshot.data();
+      if (order.deliveryPartnerUid !== currentUser.uid) throw new Error("This order is not assigned to you.");
+      if (order.deliveryStatus !== "Picked Up") throw new Error("Pick up the order before completing delivery.");
+      transaction.update(orderRef, {
+        status: "Delivered",
+        deliveryStatus: "Delivered",
+        deliveredAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    });
+    await renderDashboard();
+    showMessage("Delivery marked completed.");
+  } catch (error) {
+    console.error(error);
+    showMessage(error.message || firebaseError(error), true);
+  }
 };
 
-/* TABS */
-
-window.showTab = function(tab,button) {
-
-["available","active","history","earnings"].forEach(name => {
-$(name + "Tab").classList.toggle("hidden",name !== tab);
-});
-
-document.querySelectorAll(".tabs button").forEach(item => {
-item.classList.remove("active");
-});
-
-button.classList.add("active");
+window.showTab = function (tab, button) {
+  ["available", "active", "history", "earnings"].forEach(name => $(name + "Tab").classList.toggle("hidden", name !== tab));
+  document.querySelectorAll(".tabs button").forEach(item => item.classList.remove("active"));
+  button.classList.add("active");
 };
-
 </script>
-
 </body>
 </html>
